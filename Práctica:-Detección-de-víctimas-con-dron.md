@@ -127,3 +127,4 @@ Si se detectan rostros, se llama a add_face(), que guarda la posición actual de
 
 Se eliminan detecciones cercanas (menos de 2 m) para dejar solo víctimas únicas.
 
+https://youtu.be/mFQzVaL10rU?si=RrpnHqG1CsZT0cnu
