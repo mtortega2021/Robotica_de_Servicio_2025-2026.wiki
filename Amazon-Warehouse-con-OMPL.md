@@ -1,4 +1,3 @@
-#*Amazon Warehouse con OMPL y robot holonómico*
 
 ## *Introducción*
 
