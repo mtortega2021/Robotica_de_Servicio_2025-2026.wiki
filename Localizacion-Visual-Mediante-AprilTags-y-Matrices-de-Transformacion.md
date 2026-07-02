@@ -2,8 +2,6 @@
 
 El objetivo de esta práctica es conseguir que un robot móvil, equipado con cámara y odometría, se **autolocalice de forma fiable** en un entorno doméstico con balizas visuales de tipo **AprilTag** repartidas por las distintas estancias. La implementación combina un algoritmo de **exploración autónoma** con un algoritmo de **localización mediante Perspective-n-Point (PnP)**, que estima la pose del robot combinando la información de la cámara con un mapa conocido de balizas.
 
-Solución desarrollada sobre [[Unibotics](https://unibotics.org/)](https://unibotics.org/) (JdeRobot, Universidad Rey Juan Carlos), ejercicio *Marker Based Visual Loc*.
-
 ---
 
 ## Algoritmo de Exploración: Autómata Choca-Gira con Láser
