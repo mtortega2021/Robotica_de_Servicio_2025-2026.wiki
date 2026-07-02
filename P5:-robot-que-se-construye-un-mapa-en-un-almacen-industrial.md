@@ -31,7 +31,7 @@ if n > margin:
     fr = rows[:-margin]
     m = (fr >= 0) & (fr < MAP_H) & (fc >= 0) & (fc < MAP_W)
     log_odds[fr[m], fc[m]] -= L_FREE
-```python
+```
 
 ### Conversión Sigmoidal para Visualización
 Los valores matemáticos continuos de Log-Odds se transforman en una imagen en escala de grises comprensible por la interfaz (WebGUI) aplicando la función sigmoide inversa para recuperar la probabilidad real de ocupación.
