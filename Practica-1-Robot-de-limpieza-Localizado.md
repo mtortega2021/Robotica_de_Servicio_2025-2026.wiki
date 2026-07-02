@@ -1,39 +1,30 @@
-# Localized Vacuum Cleaner: Explicación de la práctica y análisis del código
-
+# Localized Vacuum Cleaner — Práctica 1
+ 
 ## Introducción
+ 
+El objetivo de esta práctica es implementar la lógica de navegación de un robot aspiradora autónomo que dispone de un mapa conocido del entorno y conoce su posición en él en todo momento. La tarea principal consiste en cubrir la mayor superficie posible de una casa simulada, evitando obstáculos y gestionando situaciones de bloqueo mediante puntos de retorno.
+ 
+La práctica se ha desarrollado sobre la plataforma **Unibotics / Robotics Academy** de JdeRobot, utilizando Python con las librerías `HAL` (control del robot) y `WebGUI` (visualización del mapa). El ejercicio está disponible en:
 
-El objetivo de la práctica **Localized Vacuum Cleaner** es diseñar y programar la lógica de navegación de un robot aspiradora autónomo que cuenta con un mapa conocido y conoce su propia posición en dicho mapa.  
-La tarea principal consiste en cubrir la mayor superficie posible del entorno siguiendo una estrategia de exploración eficiente, evitando obstáculos y gestionando puntos de retorno cuando sea necesario.
-
-Esta práctica pertenece al módulo **Mobile Robots** de **Robotics Academy / JdeRobot**, disponible en el siguiente enlace:  
-[https://jderobot.github.io/RoboticsAcademy/exercises/MobileRobots/vacuum_cleaner_loc](https://jderobot.github.io/RoboticsAcademy/exercises/MobileRobots/vacuum_cleaner_loc)
-
-En este documento se describe de manera teórica y detallada el funcionamiento del código implementado, explicando las estructuras, funciones y decisiones algorítmicas que permiten al robot desplazarse de forma autónoma.
-
+ 
 ---
-
-## Estructura general del programa
-
-El código sigue una estructura organizada que puede dividirse en los siguientes bloques:
-
-1. **Importación de librerías y definición de parámetros globales**  
-2. **Lectura y procesamiento del mapa**  
-3. **Funciones auxiliares** (pintado, conversión de coordenadas, decisión de movimiento, etc.)  
-4. **Bucle principal** con la lógica de exploración y control del robot
-
-Los parámetros más relevantes son:
-
-- `scale`, `tx`, `ty`: definen la transformación entre coordenadas reales y del mapa.  
-- `step`: define el tamaño de las celdas en la rejilla.  
-- `nuevo_mapa`: matriz que representa el estado del entorno.  
-- `ruta_actual`, `recorrido`, `puntos_regreso`: listas de apoyo para la planificación local.
-
+ 
+## Estrategia de solución: BSA (Backtracking Spiral Algorithm)
+ 
+El algoritmo implementado se basa en el **BSA (Backtracking Spiral Algorithm)**, un algoritmo de cobertura completa de espacios desarrollado por González et al. (2005). Su funcionamiento se estructura en dos fases principales:
+ 
+**Fase de espiral:** el robot avanza por celdas libres siguiendo un orden de prioridades fijo. Mientras se mueve, registra las celdas libres alternativas que no elige como **puntos de retorno (backtracking points)**.
+ 
+**Fase de backtracking:** cuando el robot queda bloqueado (no tiene ninguna celda libre vecina), recupera el punto de retorno más cercano y calcula una ruta hacia él mediante un algoritmo **BFS (Búsqueda en Anchura)**, garantizando que la ruta evita todos los obstáculos.
+ 
+Esta combinación permite al robot cubrir toda la superficie navegable sin quedarse atrapado permanentemente.
+ 
 ---
-
+ 
 ## Procesamiento del mapa
-
-El código inicia leyendo el mapa desde la interfaz WebGUI y convirtiéndolo a una matriz de intensidades:
-
+ 
+El mapa se carga desde la plataforma como una imagen RGBA y se convierte a escala de grises:
+ 
 ```python
 array = WebGUI.getMap('/resources/exercises/vacuum_cleaner_loc/images/mapgrannyannie.png')
 if len(array.shape) == 3 and array.shape[2] == 3:
@@ -41,161 +32,67 @@ if len(array.shape) == 3 and array.shape[2] == 3:
 else:
     mapa = np.array(array)
 ```
-
-- Si el mapa está en color (RGB), se convierte a escala de grises.
-
-- Si ya es una imagen 2D, se usa directamente.
-
-A continuación se define la rejilla de celdas:
-
+ 
+A partir de esta imagen se construye `nuevo_mapa`, una matriz que representa el estado del entorno. Cada valor tiene un significado concreto:
+ 
+| Valor | Significado |
+|-------|-------------|
+| 0 | Obstáculo real (negro en el PNG) |
+| 127 | Celda libre no visitada |
+| 128 | Línea de rejilla (separación visual entre celdas) |
+| 130 | Celda que contiene obstáculo |
+| 100 | Punto de retorno (verde) |
+| 180 | Celda ya visitada (gris claro) |
+ 
+Las celdas tienen un tamaño de `step = 27` píxeles, lo que corresponde aproximadamente al tamaño físico del robot en el mapa.
+ 
+Adicionalmente, se construye una **máscara fija de obstáculos** (`obst`) directamente del PNG original, que nunca cambia durante la ejecución. Esta máscara es la que usa el BFS para calcular rutas, evitando confusiones con los valores dinámicos de `nuevo_mapa`:
+ 
 ```python
-alto, ancho = mapa.shape
-nuevo_mapa = np.zeros((alto, ancho), dtype=np.uint8)
-step = 27
-```
-
-Y se inicializa el nuevo mapa:
-
-```python
-for y in range(alto):
-    for x in range(ancho):
-        if mapa[y, x] == 255:
-            nuevo_mapa[y, x] = 127
-        else:
-            nuevo_mapa[y, x] = 0
-
-```
-
-Aquí:
-
-- 255 indica píxeles blancos → zonas libres (valor 127).
-
-- Otros valores indican obstáculos (valor 0).
-
-Después se añaden líneas de rejilla y se marcan celdas que contengan obstáculos:
-
-```python
-for y in range(0, alto, step):
-    nuevo_mapa[y:y+1, :] = 128
-for x in range(0, ancho, step):
-    nuevo_mapa[:, x:x+1] = 128
+obst = np.zeros((alto, ancho), dtype=bool)
 for y in range(0, alto, step):
     for x in range(0, ancho, step):
-        celda = mapa[y:y + step, x:x + step]
-        if np.any(celda < 255):
-            nuevo_mapa[y:y + step, x:x + step] = 130
-
+        bloque = mapa[y:y+step, x:x+step]
+        if bloque.size > 0 and np.any(bloque < 255):
+            obst[y:y+step, x:x+step] = True
 ```
-
-De esta manera, cada valor del mapa tiene un significado:
-
-* 0: obstáculo
-
-* 127: celda libre
-
-* 128: líneas de rejilla
-
-* 130: celda con obstáculo parcial
-
-## Funciones auxiliares
-### Pintado de celdas
+ 
+---
+ 
+## Transformación de coordenadas
+ 
+Una parte fundamental de la práctica es convertir la posición real del robot (en metros, sistema Gazebo) a píxeles del mapa 2D y viceversa. Los parámetros de transformación son:
+ 
 ```python
-def pintar_celda(x, y):
-    cx = (x // step) * step
-    cy = (y // step) * step
-    nuevo_mapa[cx+2:cx+step-2, cy+2:cy+step-2] = 180
-
-def pintar_celda_verde(x, y):
-    cx = (x // step) * step
-    cy = (y // step) * step
-    nuevo_mapa[cx+2:cx+step-2, cy+2:cy+step-2] = 100
+scale = 99.4467
+tx = 5.6
+ty = 4.04
 ```
-
-Estas funciones marcan las celdas visitadas o candidatas a visitar.
-La primera usa un tono gris claro (180), la segunda verde (100).
-
-### Centrado de coordenadas
-
+ 
+La función `real_2_map` convierte coordenadas del mundo real a píxeles:
+ 
+```python
+def real_2_map(real_x, real_y):
+    xmapa = int(scale * ((-1 * real_x) + tx))
+    ymapa = int(scale * (real_y + ty))
+    return (ymapa, xmapa)
+```
+ 
+Y la función `snap_to_center` centra cualquier píxel al centro de su celda grid, evitando desplazamientos por los bordes:
+ 
 ```python
 def snap_to_center(x, y):
     cx = (x // step) * step + step // 2
     cy = (y // step) * step + step // 2
     return (cx, cy)
 ```
-
-Ajusta las coordenadas al centro de la celda correspondiente.
-Esto evita desplazamientos por los bordes y mejora la estabilidad en la navegación.
-
-### Búsqueda del punto de regreso más cercano
-```python
-def punto_retorno_mas_cercano(robot_x, robot_y):
-    alto, ancho = nuevo_mapa.shape
-    puntos_retorno = []
-    for y in range(0, alto, step):
-        for x in range(0, ancho, step):
-            celda = nuevo_mapa[y:y+step, x:x+step]
-            if np.any(celda == 100):
-                cx = x + step // 2
-                cy = y + step // 2
-                puntos_retorno.append((cx, cy))
-    if not puntos_retorno:
-        return (-1, -1)
-    distancia_min = float('inf')
-    punto_cercano = (-1, -1)
-    for px, py in puntos_retorno:
-        distancia = sqrt((px - robot_x)**2 + (py - robot_y)**2)
-        if distancia < distancia_min:
-            distancia_min = distancia
-            punto_cercano = (px, py)
-    return punto_cercano
-```
-
-
-Busca entre los puntos guardados cuál es el más cercano al robot.
-Si no hay puntos de retorno, devuelve (-1, -1).
-
-### Exploración de vecinos
-
-```python
-def mirar_vecinos(x, y):
-    for dx, dy in [(-step, 0), (step, 0), (0, step), (0, -step)]:
-        nx, ny = x + dx, y + dy
-        if (0 <= nx < alto and 0 <= ny < ancho and nuevo_mapa[nx, ny] == 127) or \
-           (0 <= nx < alto and 0 <= ny < ancho and nuevo_mapa[nx, ny] == 100):
-            pintar_celda_verde(nx, ny)
-
-```
-Revisa las cuatro direcciones cardinales.
-Si encuentra una celda libre o previamente marcada, la colorea como candidata.
-
-### Decisión de dirección
-```python
-def decidir_direccion(x, y):
-    prioridades = [(0, step), (-step, 0), (step, 0), (0, -step)]
-    for dx, dy in prioridades:
-        nx, ny = x + dx, y + dy
-        if 0 <= nx < alto and 0 <= ny < ancho and (nuevo_mapa[nx, ny] == 127 or nuevo_mapa[nx, ny] == 100):
-            recorrido.append((nx, ny))
-            return (nx, ny)
-    return (-1, -1)
-```
-
-Elige la siguiente celda a visitar con prioridad Norte → Este → Sur → Oeste.
-Si no hay ninguna libre, devuelve (-1, -1).
-
-### Conversión de coordenadas y control de movimiento
-De coordenadas reales a mapa
-```python
-def real_2_map(real_x, real_y):
-    xmapa = int(scale * ((-1 * real_x) + tx))
-    ymapa = int(scale * (real_y + ty))
-    return (ymapa, xmapa)
-
-```
-Convierte las coordenadas del mundo real a píxeles del mapa,
-aplicando escala, traslación y ajuste de ejes.
-
-### Movimiento hacia un destino
+ 
+---
+ 
+## Control de movimiento
+ 
+El robot se mueve hacia un píxel objetivo mediante control proporcional. La función `move_to_target` calcula el ángulo hacia el destino, gira el robot para alinearse y después avanza en línea recta:
+ 
 ```python
 def move_to_target(real_x, real_y, yaw, target_pixel):
     target_real_x = -(target_pixel[1] / scale - tx)
@@ -213,21 +110,84 @@ def move_to_target(real_x, real_y, yaw, target_pixel):
         HAL.setV(0.4 if distance > 0.1 else 0)
     return distance < 0.1
 ```
-
-El robot:
-
-* Calcula el vector hacia el destino.
-
-* Gira hasta alinearse con el objetivo.
-
-* Avanza linealmente mientras la distancia sea mayor a 0.1.
-
-* Considera que ha llegado cuando la distancia es pequeña.
-
-Lógica de exploración principal
-
-El comportamiento del robot se encuentra en el bucle principal:
-
+ 
+El robot considera que ha llegado al destino cuando la distancia euclídea es menor de 0.1 metros.
+ 
+---
+ 
+## Lógica de exploración BSA
+ 
+### Exploración de vecinos y elección de dirección
+ 
+En cada paso, el robot examina las cuatro celdas adyacentes (arriba, abajo, izquierda, derecha). Las celdas libres (`127`) o marcadas como puntos de retorno (`100`) se pintan de verde como candidatas:
+ 
+```python
+def mirar_vecinos(x, y):
+    for dx, dy in [(-step, 0), (step, 0), (0, step), (0, -step)]:
+        nx, ny = x + dx, y + dy
+        if (0 <= nx < alto and 0 <= ny < ancho and nuevo_mapa[nx, ny] == 127) or \
+           (0 <= nx < alto and 0 <= ny < ancho and nuevo_mapa[nx, ny] == 100):
+            pintar_celda_verde(nx, ny)
+```
+ 
+La dirección de movimiento se elige siguiendo un orden de prioridades fijo:
+ 
+```python
+def decidir_direccion(x, y):
+    prioridades = [(0, step), (-step, 0), (step, 0), (0, -step)]
+    for dx, dy in prioridades:
+        nx, ny = x + dx, y + dy
+        if 0 <= nx < alto and 0 <= ny < ancho and \
+           (nuevo_mapa[nx, ny] == 127 or nuevo_mapa[nx, ny] == 100):
+            return (nx, ny)
+    return (-1, -1)
+```
+ 
+Las celdas libres que no son elegidas quedan pintadas de verde, registrándose implícitamente como puntos de retorno para el futuro.
+ 
+### Backtracking con BFS
+ 
+Cuando `decidir_direccion` devuelve `(-1, -1)`, el robot está bloqueado. En ese momento se activa la fase de backtracking:
+ 
+1. Se busca el punto de retorno más cercano (celda con valor `100`).
+2. Se calcula la ruta hacia él mediante BFS, usando la máscara fija `obst`.
+3. El robot sigue esa ruta celda a celda.
+```python
+def bfs_ruta(x_ini, y_ini, x_fin, y_fin):
+    inicio = snap_to_center(x_ini, y_ini)
+    fin    = snap_to_center(x_fin,  y_fin)
+    if inicio == fin:
+        return [fin]
+    vistos = {inicio}
+    cola   = deque([(inicio, [])])
+    while cola:
+        (cx, cy), camino = cola.popleft()
+        for dx, dy in [(-step,0),(step,0),(0,-step),(0,step)]:
+            nx, ny = cx+dx, cy+dy
+            if (nx, ny) in vistos:
+                continue
+            if not (0 <= nx < alto and 0 <= ny < ancho):
+                continue
+            if obst[nx, ny]:
+                continue
+            nuevo_camino = camino + [(nx, ny)]
+            if (nx, ny) == fin:
+                return nuevo_camino
+            vistos.add((nx, ny))
+            cola.append(((nx, ny), nuevo_camino))
+    return []
+```
+ 
+El BFS garantiza que la ruta calculada es la más corta posible y que nunca atraviesa obstáculos, ya que usa `obst` — construida del PNG original y constante durante toda la ejecución — en lugar de los valores de `nuevo_mapa`, que cambian continuamente.
+ 
+Si el BFS no encuentra ruta a ningún punto de retorno, se lanza una búsqueda de emergencia que recorre todo el mapa buscando cualquier celda libre (`127`) alcanzable.
+ 
+---
+ 
+## Bucle principal
+ 
+El bucle principal integra todas las piezas anteriores:
+ 
 ```python
 while True:
     pose = HAL.getPose3d()
@@ -235,14 +195,15 @@ while True:
     posicion = real_2_map(posicionx_3d, posiciony_3d)
     x, y = snap_to_center(posicion[0], posicion[1])
     WebGUI.showNumpy(nuevo_mapa)
-
+ 
     if iteration <= 10:
         iteration += 1
         continue
-
+ 
     if not ruta_actual:
         mirar_vecinos(x, y)
         siguiente = decidir_direccion(x, y)
+ 
         if siguiente[0] != -1:
             siguiente = snap_to_center(siguiente[0], siguiente[1])
             ruta_actual.append(siguiente)
@@ -250,29 +211,27 @@ while True:
         else:
             punto_retorno = punto_retorno_mas_cercano(x, y)
             if punto_retorno != (-1, -1):
-                ruta_actual.append(punto_retorno)
-
+                ruta = bfs_ruta(x, y, punto_retorno[0], punto_retorno[1])
+                if ruta:
+                    ruta_actual = ruta
+ 
     if ruta_actual:
         destino = ruta_actual[0]
         if move_to_target(posicionx_3d, posiciony_3d, yaw, destino):
             ruta_actual.pop(0)
 ```
-Explicación paso a paso
-
-- Obtener la pose del robot: posición y orientación desde HAL.
-
-- Convertir coordenadas al sistema del mapa.
-
-- Visualizar el estado actual del mapa.
-
-- Ignorar las primeras iteraciones para estabilizar la simulación.
-
-- Si no hay ruta definida:
-
-- Examina vecinos y elige el siguiente movimiento.
-
-- Si no hay celdas libres, busca un punto de retorno cercano.
-
-- Si existe una ruta, se mueve hacia el destino usando move_to_target.
-
-- Una vez alcanzado, se elimina de la lista.
+ 
+En cada iteración el robot:
+ 
+1. Lee su posición real desde `HAL` y la convierte a coordenadas del mapa.
+2. Actualiza la visualización con `WebGUI.showNumpy`.
+3. Si no tiene ruta activa, examina vecinos y decide el siguiente movimiento.
+4. Si está bloqueado, activa el backtracking con BFS.
+5. Avanza hacia el destino actual mediante `move_to_target`.
+---
+ 
+## Conclusiones
+ 
+La implementación del algoritmo BSA permite al robot cubrir de forma sistemática el espacio navegable. La separación entre la lógica de exploración (fase espiral) y la recuperación de bloqueos (fase backtracking con BFS) hace el sistema robusto frente a entornos con pasillos y zonas de difícil acceso.
+ 
+El uso de una **máscara fija de obstáculos** para el BFS fue una decisión clave: al no depender de los valores dinámicos del mapa de visualización, el algoritmo de pathfinding siempre calcula rutas correctas independientemente del estado de exploración en cada momento.
