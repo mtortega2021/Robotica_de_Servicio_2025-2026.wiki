@@ -235,3 +235,6 @@ En cada iteración el robot:
 La implementación del algoritmo BSA permite al robot cubrir de forma sistemática el espacio navegable. La separación entre la lógica de exploración (fase espiral) y la recuperación de bloqueos (fase backtracking con BFS) hace el sistema robusto frente a entornos con pasillos y zonas de difícil acceso.
  
 El uso de una **máscara fija de obstáculos** para el BFS fue una decisión clave: al no depender de los valores dinámicos del mapa de visualización, el algoritmo de pathfinding siempre calcula rutas correctas independientemente del estado de exploración en cada momento.
+
+## Video
+[Screencast from 2026-07-02 20-41-11.webm](https://github.com/user-attachments/assets/702fa630-8fe1-4792-a168-13480c686722)
