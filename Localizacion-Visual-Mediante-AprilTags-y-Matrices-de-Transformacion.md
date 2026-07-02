@@ -1,5 +1,3 @@
-# Localización Visual Mediante AprilTags y Matrices de Transformación
-
 El objetivo de esta práctica es conseguir que un robot móvil, equipado con cámara y odometría, se **autolocalice de forma fiable** en un entorno doméstico con balizas visuales de tipo **AprilTag** repartidas por las distintas estancias. La implementación combina un algoritmo de **exploración autónoma** con un algoritmo de **localización mediante Perspective-n-Point (PnP)**, que estima la pose del robot combinando la información de la cámara con un mapa conocido de balizas.
 
 ---
@@ -12,6 +10,7 @@ Para que el robot recorra varias zonas de la casa sin quedarse atascado contra e
 - Cuando la distancia mínima detectada en ese cono baja de un umbral de seguridad, el robot **se detiene y gira** hacia el lado donde el láser indica más espacio libre (comparando la suma de distancias a la izquierda y a la derecha).
 - El giro se mantiene durante un **número mínimo de iteraciones garantizado**, independientemente de lo que informe el láser mientras tanto. Esto evita que el robot se quede oscilando o "clavado" contra obstáculos estrechos (como las patas de una silla), que pueden entrar y salir del cono del láser durante el giro.
 - Las lecturas del láser con valor `0.0` o no finitas se descartan antes de calcular mínimos y sumas, para que un rayo fallido no distorsione la decisión del autómata.
+- El umbral de distancia al que el robot empieza a girar se fija con margen de sobra respecto al umbral al que vuelve a avanzar (histéresis), y el cono de detección frontal es amplio, para que el robot reaccione con antelación ante obstáculos estrechos (como patas de sillas) en vez de rozarlos.
 
 ```python
 laser_data = HAL.getLaserData()
@@ -49,6 +48,7 @@ Pasos del cálculo de pose relativa cámara↔baliza:
 - Se resuelve `cv2.solvePnP` con el flag **`SOLVEPNP_IPPE_SQUARE`**, el método de OpenCV diseñado específicamente para marcadores cuadrados planos. Esto es importante: el método por defecto (`ITERATIVE`) presenta **ambigüedad de pose** con marcadores planos (puede devolver una solución "reflejada" en vez de la real), lo que se manifestaba como orientaciones estimadas incoherentes entre balizas distintas vistas desde una misma posición del robot. `IPPE_SQUARE` resuelve esa ambigüedad.
 - Se asume un modelo de cámara *pinhole* simplificado: la distancia focal se aproxima al ancho de la imagen en píxeles y el centro óptico coincide con el centro del frame, sin coeficientes de distorsión.
 - Cuando se detectan varias balizas en la misma imagen, el algoritmo se queda **únicamente con la más cercana** (la de menor norma en el vector de traslación `tvec`, equivalente a la de mayor tamaño aparente en la imagen), tal como exige el enunciado.
+- Las lecturas consecutivas de una misma baliza se **suavizan**: se guardan las últimas 5 lecturas y se calcula la mediana en x, y, y la **media circular** en yaw (promediar las componentes seno/coseno del ángulo, en vez del ángulo directamente, para que el promedio sea correcto incluso al cruzar 0°/360°). El historial se reinicia si cambia la baliza detectada. Esto reduce el ruido frame a frame del PnP sin alterar el método en sí.
 
 ---
 
@@ -96,13 +96,6 @@ T_pose_actual = T_ultima_pose_estimada · T_incremento
 
 ## Resultado
 
-Con esta combinación de exploración choca-gira y localización por PnP con `IPPE_SQUARE`, el robot recorre distintas estancias de la vivienda sin quedarse atascado, y la pose estimada (robot rojo en el mapa) se mantiene consistentemente cerca de la posición real (robot verde), corrigiéndose cada vez que una baliza entra en el campo de visión de la cámara.
+Con esta combinación de exploración choca-gira y localización por PnP con `IPPE_SQUARE`, el robot recorre distintas estancias de la vivienda sin quedarse atascado. Cada vez que una baliza entra en el campo de visión de la cámara, la pose estimada (robot rojo en el mapa) converge hacia la posición real (robot verde). Entre balizas, la pose se mantiene mediante el incremento de odometría, por lo que puede acumular cierta deriva en los tramos más largos sin detecciones — deriva que se corrige en cuanto vuelve a detectarse una baliza.
 
 **Vídeo de la solución en funcionamiento:** *(pendiente de añadir enlace)*
-
----
-
-## Autoría
-
-Práctica de la asignatura Robótica de Servicio — curso 2025-2026.
-Ejercicio base: *Marker Based Visual Loc*, JdeRobot / Unibotics (Jose María Cañas, David Duro, Javier Izquierdo).
