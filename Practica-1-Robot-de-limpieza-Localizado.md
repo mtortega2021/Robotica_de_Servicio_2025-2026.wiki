@@ -239,5 +239,6 @@ El uso de una **máscara fija de obstáculos** para el BFS fue una decisión cla
 ## Video
 [Screencast from 2026-07-02 20-41-11.webm](https://github.com/user-attachments/assets/702fa630-8fe1-4792-a168-13480c686722)
 Imagen del mapa:
-[blog_practica5.txt](https://github.com/user-attachments/files/29614272/blog_practica5.txt)
 
+
+<img width="373" height="270" alt="Screenshot from 2026-07-02 23-36-17" src="https://github.com/user-attachments/assets/4fc0f10e-5ce3-47be-9791-ac0eac1e8553" />
