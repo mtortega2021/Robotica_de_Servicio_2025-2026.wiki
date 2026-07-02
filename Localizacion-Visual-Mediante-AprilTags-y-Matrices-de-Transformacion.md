@@ -1,55 +1,110 @@
-# Localizacion Visual Mediante AprilTags y Matrices de Transformacion
+# Localización Visual Mediante AprilTags y Matrices de Transformación
 
-El objetivo de esta implementacion es estimar la pose de un robot (posicion x,y y orientacion yaw) en un espacio bidimensional utilizando marcadores fiduciales AprilTags. El sistema integra la percepcion visual a traves de algoritmos de vision computacional y el calculo de transformaciones espaciales mediante algebra matricial.
-Algoritmo de Exploracion y Navegacion
+El objetivo de esta práctica es conseguir que un robot móvil, equipado con cámara y odometría, se **autolocalice de forma fiable** en un entorno doméstico con balizas visuales de tipo **AprilTag** repartidas por las distintas estancias. La implementación combina un algoritmo de **exploración autónoma** con un algoritmo de **localización mediante Perspective-n-Point (PnP)**, que estima la pose del robot combinando la información de la cámara con un mapa conocido de balizas.
 
-Para garantizar el recorrido por el entorno, se implementa una logica de navegacion basada en estados temporales:
+Solución desarrollada sobre [[Unibotics](https://unibotics.org/)](https://unibotics.org/) (JdeRobot, Universidad Rey Juan Carlos), ejercicio *Marker Based Visual Loc*.
 
-* El robot alterna entre un movimiento lineal y un movimiento angular en un ciclo de zig-zag.
+---
 
-* La fase de avance se mantiene durante 5 segundos a una velocidad lineal de 1.
+## Algoritmo de Exploración: Autómata Choca-Gira con Láser
 
-* La fase de giro se ejecuta durante 4 segundos con una velocidad angular de 1.5 para reorientar el sensor.
+Para que el robot recorra varias zonas de la casa sin quedarse atascado contra el mobiliario, la navegación se implementa como un **autómata choca-gira basado en el sensor láser** (`HAL.getLaserData()`), en vez de una navegación puramente temporizada:
 
-* En ausencia de detecciones visuales, el sistema utiliza los datos de la odometria para actualizar la posicion estimada del robot.
+- El robot **avanza en línea recta** mientras no detecta ningún obstáculo cercano en un cono frontal amplio (±30° alrededor del eje de avance).
+- Cuando la distancia mínima detectada en ese cono baja de un umbral de seguridad, el robot **se detiene y gira** hacia el lado donde el láser indica más espacio libre (comparando la suma de distancias a la izquierda y a la derecha).
+- El giro se mantiene durante un **número mínimo de iteraciones garantizado**, independientemente de lo que informe el láser mientras tanto. Esto evita que el robot se quede oscilando o "clavado" contra obstáculos estrechos (como las patas de una silla), que pueden entrar y salir del cono del láser durante el giro.
+- Las lecturas del láser con valor `0.0` o no finitas se descartan antes de calcular mínimos y sumas, para que un rayo fallido no distorsione la decisión del autómata.
 
-## Percepcion Visual y Perspective-n-Point
+```python
+laser_data = HAL.getLaserData()
+laser_polar, _ = parse_laser_data(laser_data)  # funcion de parseo indicada en el enunciado
 
-La deteccion se basa en marcadores AprilTags de la familia tag36h11. El proceso de extraccion de pose sigue estos pasos tecnicos:
+front_min = min(distancias validas en el cono frontal)
 
-* Se definen los puntos del objeto en un sistema de coordenadas 3D local al marcador, considerando un tamaño de 0.24 metros de lado.
+if not turning:
+    if front_min < SAFE_DIST:
+        turning = True
+        turn_dir = izquierda si hay mas espacio a la izquierda, si no derecha
+        turn_counter = MIN_TURN_ITERS
+    else:
+        avanzar recto
+else:
+    girar en el sitio
+    si turn_counter agotado y front_min despejado -> turning = False
+```
 
-* Se utiliza el algoritmo solvePnP para estimar la rotacion y traslacion relativa entre la camara y el marcador basandose en la proyeccion 2D de sus esquinas.
+---
 
-* Se asume un modelo de camara pinhole donde la distancia focal se aproxima al ancho de la imagen y el centro optico coincide con el centro del frame.
+## Percepción Visual y Perspective-n-Point
 
-* En caso de detectar multiples balizas, el algoritmo selecciona el marcador mas cercano calculando la norma euclidea del vector de traslacion.
+La detección se basa en marcadores AprilTag de la familia **tag36h11**, usando la librería `pyapriltags`:
 
-## Calculo de la Pose Global mediante Matrices RT
+```python
+detector = pyapriltags.Detector(searchpath=["apriltags"], families="tag36h11")
+```
 
-La localizacion absoluta se resuelve mediante la composicion de matrices de transformacion homogeneas de 4×4. La cadena de transformaciones se define de la siguiente manera:
-Tmundorobot​=Tmundotag​⋅(Tcamaratag​)−1⋅Tcamararobot​
-Componentes de la Transformacion
+El parámetro `searchpath=["apriltags"]` es imprescindible en el entorno de Unibotics: sin él, el detector puede no cargar correctamente la familia de tags y no detectar ninguna baliza aunque esté perfectamente visible en la imagen.
 
-* Matriz Mundo-Tag (Tmundotag​): Representa la pose conocida de la baliza en el mapa, configurada con sus coordenadas x,y,z y su angulo yaw.
+Pasos del cálculo de pose relativa cámara↔baliza:
 
-* Matriz Camara-Tag (Tcamaratag​): Es la matriz de transformacion obtenida del algoritmo PnP, compuesta por el vector de traslacion y la matriz de rotacion derivada de la formula de Rodrigues.
+- Se definen los **puntos 3D de las cuatro esquinas del marcador** en su propio sistema de coordenadas local, con el tamaño real de la parte negra del tag (0.24 × 0.24 m). El orden de estos puntos debe coincidir **exactamente** con el orden en que `pyapriltags` devuelve las esquinas detectadas (`tag.corners`), o la correspondencia punto-a-punto se rompe y la pose sale incorrecta.
+- Se resuelve `cv2.solvePnP` con el flag **`SOLVEPNP_IPPE_SQUARE`**, el método de OpenCV diseñado específicamente para marcadores cuadrados planos. Esto es importante: el método por defecto (`ITERATIVE`) presenta **ambigüedad de pose** con marcadores planos (puede devolver una solución "reflejada" en vez de la real), lo que se manifestaba como orientaciones estimadas incoherentes entre balizas distintas vistas desde una misma posición del robot. `IPPE_SQUARE` resuelve esa ambigüedad.
+- Se asume un modelo de cámara *pinhole* simplificado: la distancia focal se aproxima al ancho de la imagen en píxeles y el centro óptico coincide con el centro del frame, sin coeficientes de distorsión.
+- Cuando se detectan varias balizas en la misma imagen, el algoritmo se queda **únicamente con la más cercana** (la de menor norma en el vector de traslación `tvec`, equivalente a la de mayor tamaño aparente en la imagen), tal como exige el enunciado.
 
-* Matriz Camara-Robot (Tcamararobot​): Define la posicion fija de la camara respecto al centro del robot, con un desplazamiento de 0.07 metros en el eje longitudinal y 0.12 metros en altura.
+---
 
-Para obtener la posicion del robot respecto a la baliza, es necesario calcular la inversa de la matriz que relaciona la camara con el marcador.
-## Extraccion de Coordenadas
+## Cálculo de la Pose Global mediante Matrices RT
 
-Una vez obtenida la matriz resultante Tmundorobot​, las coordenadas finales se extraen de la ultima columna para la posicion y de los componentes de rotacion para el angulo:
+La localización absoluta se obtiene componiendo matrices de transformación homogéneas 4×4:
 
-* Posicion x,y: Elementos (0,3) y (1,3) de la matriz de transformacion.
+```
+T_mundo→robot = T_mundo→tag · (T_cámara→tag)⁻¹ · T_óptico→robot · T_cámara→robot
+```
 
-* Orientacion yaw: Calculada mediante el arcotangente de los componentes de la matriz de rotacion:
-      yaw=atan2(T1,0​,T0,0​)
+### Componentes de la transformación
 
-## Gestion de la Odometria
+**`T_mundo→tag`** — pose conocida de la baliza en el mapa (mapa de localización, cargado del YAML de balizas). Las balizas están **colgadas verticalmente en la pared**, a 0.8 m de altura, mirando horizontalmente hacia la habitación. Esto es relevante porque la convención de ejes que usa `solvePnP` para el propio marcador es: **X a la derecha, Y hacia abajo, Z como normal saliente de la cara del tag**. Al estar la baliza en una pared vertical, su eje Z (normal) es horizontal, no vertical — por lo que `T_mundo→tag` se construye reflejando explícitamente esa disposición, en lugar de una simple rotación plana alrededor del eje vertical.
 
-La odometria se integra exclusivamente como un metodo de incremento de posicion. Cuando el sensor visual no detecta balizas validas, el sistema mantiene la ultima pose estimada y le suma los diferenciales de movimiento detectados por los sensores de las ruedas para evitar saltos bruscos en la trayectoria.
+**`T_cámara→tag`** — matriz obtenida directamente de `solvePnP`: el vector de traslación `tvec` y la matriz de rotación derivada del vector de Rodrigues (`rvec`) mediante `cv2.Rodrigues`. Para obtener la pose de la cámara respecto de la baliza (que es lo que interesa) se invierte esta matriz.
 
-## Video
-[Screencast from 2025-12-31 18-35-47.webm](https://github.com/user-attachments/assets/2d063861-39d1-465c-b97c-4f80fa83f718)
+**`T_óptico→robot`** — conversión entre el sistema de coordenadas óptico de la cámara (el que usa `solvePnP`: Z hacia adelante, X derecha, Y abajo) y el sistema de coordenadas del robot (X adelante, Y izquierda, Z arriba). Sin esta conversión, la orientación final del robot sale sistemáticamente incorrecta aunque la posición pueda parecer razonable, ya que ambos sistemas de referencia no comparten la misma orientación de ejes.
+
+**`T_cámara→robot`** — desplazamiento fijo de la cámara respecto al centro del robot: 0.07 m en el eje longitudinal y 0.12 m en altura.
+
+### Extracción de coordenadas
+
+De la matriz resultante `T_mundo→robot`:
+
+- **Posición (x, y):** elementos `[0,3]` y `[1,3]` de la matriz.
+- **Orientación (yaw):** `yaw = atan2(T[1,0], T[0,0])`.
+
+---
+
+## Gestión de la Odometría
+
+La odometría (`HAL.getOdom()`) se integra **exclusivamente como medida de incremento**, nunca como posición absoluta — instrucción explícita del enunciado, ya que la odometría acumula ruido con el tiempo.
+
+- Cada vez que el robot detecta una baliza válida y calcula su pose por PnP, se guarda esa pose (`last_pose`) junto con la lectura de odometría de ese mismo instante (`last_odom`).
+- Mientras el robot no ve ninguna baliza, se calcula el **incremento de odometría** desde `last_odom` hasta la lectura actual, componiendo las transformaciones en SE(2) (no restando directamente, para que el cálculo sea correcto aunque el robot haya girado entre medias), y se aplica ese incremento sobre `last_pose`.
+- Si aún no se ha detectado ninguna baliza desde el arranque, no existe todavía una referencia absoluta: se muestra la odometría cruda como aproximación provisional, únicamente hasta la primera detección.
+
+```python
+T_incremento = inversa(T_odometria_en_ultima_baliza) · T_odometria_actual
+T_pose_actual = T_ultima_pose_estimada · T_incremento
+```
+
+---
+
+## Resultado
+
+Con esta combinación de exploración choca-gira y localización por PnP con `IPPE_SQUARE`, el robot recorre distintas estancias de la vivienda sin quedarse atascado, y la pose estimada (robot rojo en el mapa) se mantiene consistentemente cerca de la posición real (robot verde), corrigiéndose cada vez que una baliza entra en el campo de visión de la cámara.
+
+**Vídeo de la solución en funcionamiento:** *(pendiente de añadir enlace)*
+
+---
+
+## Autoría
+
+Práctica de la asignatura Robótica de Servicio — curso 2025-2026.
+Ejercicio base: *Marker Based Visual Loc*, JdeRobot / Unibotics (Jose María Cañas, David Duro, Javier Izquierdo).
