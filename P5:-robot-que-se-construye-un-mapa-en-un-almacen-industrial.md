@@ -55,5 +55,6 @@ Una de las mayores innovaciones de la lógica radica en su comportamiento en zon
 
 ## 4. Conclusiones y Resultados del Algoritmo
 La integración del mapeado Log-Odds junto con la exploración proactiva basada en memoria espacial dota al robot de un comportamiento altamente eficiente. Al evaluar constantemente la densidad de visitas en su entorno, el vehículo es capaz de descartar de forma autónoma pasillos previamente explorados y maniobrar de manera limpia a través del laberinto industrial. La técnica del desvío en espacios abiertos garantiza una cobertura completa del mapa del almacén en un tiempo significativamente inferior, consolidando un entorno de navegación industrial robusto y escalable.Herramienta Interactiva de Aprendizaje: Modelo de Mapeado y MemoriaPara comprender visualmente cómo interactúan el algoritmo de Log-Odds y la Rejilla de Visitas (Memoria) descritos en el código de la práctica, puedes utilizar el siguiente simulador interactivo. Ajusta los parámetros del sensor, modifica la inercia de giro y observa en tiempo real cómo cambia la toma de decisiones del robot y cómo se va consolidando el mapa de ocupación.
-5. Video
-[Screencast from 2026-07-02 21-07-21.webm](https://github.com/user-attachments/assets/5ed9b634-85a5-4c9b-82d0-7559e3f1daf6)
+## 5. Video
+
+[Screencast from 2026-07-02 21-07-21.webm](https://github.com/user-attachments/assets/f8b10b15-fd16-483f-97f2-8d82d0c70f3d)
