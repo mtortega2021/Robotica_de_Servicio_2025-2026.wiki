@@ -1,114 +1,59 @@
-# Navegacion Autonoma y Mapeado mediante Grid de Ocupacion
+Este blog documenta el desarrollo e implementación de un sistema avanzado de navegación reactivo-proactiva y mapeado en tiempo real para un robot móvil equipado con un sensor LiDAR de 360 haces.El núcleo del proyecto aborda dos grandes desafíos en la robótica móvil autónoma:Mitigación del ruido del sensor mediante un modelo inverso probabilístico acumulativo (Log-Odds).Evasión de bucles infinitos y entrampamientos cíclicos mediante una heurística basada en una matriz de memoria espacial de visitas.1. Arquitectura de Control y Flujo de TrabajoEl sistema opera de manera síncrona en un bucle principal regulado a una frecuencia constante de 10 Hz (Frequency.tick(10)). En cada iteración, el flujo sigue una secuencia estrictamente estructurada:[Lectura de Sensores (Pose Exacta + LiDAR)] 
+                   ↓
+   [Registro en Matriz de Visitas]
+                   ↓
+[Máquina de Estados de Exploración (Evitar Obstáculos / Desvío)]
+                   ↓
+ [Verificación de Movimiento Significativo (moved_enough)]
+                   ↓
+   [Integración del Escaneo en Grid Log-Odds]
+                   ↓
+     [Renderizado Sigmoidal en WebGUI]
+Para aislar por completo los errores geométricos y de conversión de coordenadas de los desajustes físicos de la odometría, se utiliza la localización tridimensional exacta del simulador mediante HAL.getPose3d().
+## 2. Mapeado Probabilístico mediante Grid de Ocupación (Log-Odds)
 
-Este proyecto implementa un sistema completo de percepcion y navegacion para un robot movil equipado con un sensor LiDAR. El objetivo principal consiste en generar un mapa del entorno en tiempo real (Occupancy Grid Map) mientras el robot navega de forma reactiva evitando obstaculos mediante un algoritmo de campos de fuerza.
-
-## Descripcion General
-
-El sistema se divide en dos modulos fundamentales que operan de manera concurrente:
-
-1.  **Mapeado (Mapping):** Construccion de una matriz de ocupacion basada en las lecturas del laser y la odometria del robot.
-2.  **Navegacion (VFF):** Algoritmo reactivo basado en campos de fuerzas virtuales para la evasion de colisiones y exploracion.
-
----
-
-## Algoritmo de Mapeado: Grid de Ocupacion
-
-Para representar el entorno, se utiliza una Rejilla de Ocupacion (Occupancy Grid). Esta tecnica discretiza el espacio en celdas, donde cada una representa un estado probabilistico o absoluto:
-
-* **Espacio Libre (Valor 255):** Zonas por las que el laser ha pasado sin detectar colisiones.
-* **Obstaculo (Valor 0):** Zonas donde el rayo laser ha impactado.
-* **Desconocido (Valor 127):** Valor inicial del mapa antes de la exploracion.
+A diferencia de los enfoques binarios tradicionales que sobrescriben los valores de los píxeles de forma destructiva, este sistema implementa un mapa de ocupación probabilístico. Cada celda $(r, c)$ de la matriz log_odds almacena un valor numérico real continuo acotado entre $L_{\min} = -3.0$ y $L_{\max} = 6.0$.
 
 ### Modelo Inverso del Sensor
 
-El componente critico del mapeado es la traduccion de las lecturas polares del laser a coordenadas cartesianas en la imagen del mapa. Se aplica el principio de "Ray Casting" (Lanzamiento de rayos):
+Cuando el LiDAR realiza un barrido, los rayos se proyectan en el espacio bidimensional y alteran el mapa de forma acumulativa:Espacio Libre ($L_{\text{FREE}} = 0.15$): Se resta este valor a todas las celdas intermedias por las que pasa el haz de luz del láser, aumentando la certeza de que la zona está despejada.Obstáculo ($L_{\text{OCC}} = 1.2$): Se suma este valor a la celda de impacto final y a su vecindario inmediato (HIT_THICKNESS = 1) para consolidar la presencia de un obstáculo (paredes o estanterías).
 
-1.  Se calcula la posicion inicial del rayo (coordenadas del robot o del sensor).
-2.  Se calcula la posicion final del rayo basandose en la distancia detectada y el angulo.
-3.  Si el laser detecta un obstaculo dentro del rango de confianza, la celda final se marca como **Ocupada**.
-4.  Todas las celdas intermedias a lo largo de la linea de vision se marcan como **Libres**.
-
-### Implementacion con Bresenham
-
-Para trazar los rayos de espacio libre de manera eficiente sobre la matriz de pixeles, se implemento el **Algoritmo de Bresenham**. Este algoritmo determina que puntos de una rejilla n-dimensional deben seleccionarse para formar una aproximacion estrecha a una linea recta entre dos puntos, evitando el uso costoso de multiplicaciones de punto flotante en el bucle principal.
-
+### Optimización Vectorial con NumPy
+Para garantizar la viabilidad en tiempo real a 10 Hz procesando los 360 haces por ciclo, se ha prescindido de algoritmos iterativos pesados como Bresenham en Python puro. En su lugar, se aprovecha la vectorización nativa de NumPy mediante np.linspace para calcular simultáneamente las coordenadas del rayo:Python# Trazado de rayos optimizado y vectorizado.
 ```python
-def bresenham(x0, y0, x1, y1):
-    """ Algoritmo de trazado de lineas para rasterizacion eficiente """
-    points = []
-    dx = abs(x1 - x0)
-    dy = abs(y1 - y0)
-    sx = 1 if x0 < x1 else -1
-    sy = 1 if y0 < y1 else -1
-    err = dx - dy
-    
-    while True:
-        points.append((x0, y0))
-        if x0 == x1 and y0 == y1: break
-        e2 = 2 * err
-        if e2 > -dy:
-            err = err - dy
-            x0 = x0 + sx
-        if e2 < dx:
-            err = err + dx
-            y0 = y0 + sy
-    return points
-```
-## Optimización y Filtrado de Ruido
+n = int(max(abs(e_col - r_col), abs(e_row - r_row))) + 1
+cols = np.round(np.linspace(r_col, e_col, n)).astype(np.int32)
+rows = np.round(np.linspace(r_row, e_row, n)).astype(np.int32)
 
-Durante el desarrollo se implementaron varias mejoras para aumentar la fidelidad del mapa:
-
-* **Limitación de Rango (`MAX_RAY_DIST`):** Las lecturas infinitas o superiores a 8 metros no se dibujan en su totalidad. Se truncan a una distancia de seguridad (ej. 3.5 metros) para evitar pintar espacio libre en zonas no exploradas realmente o propensas a errores de odometría lejana.
-* **Corrección de Rotación:** Se detectó un desajuste entre el sistema de coordenadas global y el de la imagen del mapa. Se introdujo una constante de corrección angular (`PI/2`) para alinear la orientación del robot con la del grid.
-
----
-
-## Navegación Reactiva (VFF)
-
-Para el movimiento del robot, se descartó el movimiento aleatorio en favor de un enfoque de **Campos de Fuerza Virtuales (Virtual Force Field)**. Este método permite un movimiento más fluido y seguro.
-
-### Lógica de Control
-
-El robot calcula su vector de movimiento basándose en la suma de dos fuerzas:
-
-1.  **Fuerza Atractiva:** Un vector constante que empuja al robot hacia adelante para garantizar la exploración continua.
-2.  **Fuerza Repulsiva:** Cada lectura del láser genera un vector de fuerza opuesto al obstáculo detectado. La magnitud de esta fuerza es inversamente proporcional a la distancia ($1/d$), lo que significa que los obstáculos cercanos ejercen una repulsión mucho mayor que los lejanos.
-
-La suma vectorial determina la velocidad lineal ($v$) y la velocidad angular ($w$) del robot.
-
+margin = HIT_THICKNESS + 1
+if n > margin:
+    fc = cols[:-margin]
+    fr = rows[:-margin]
+    m = (fr >= 0) & (fr < MAP_H) & (fc >= 0) & (fc < MAP_W)
+    log_odds[fr[m], fc[m]] -= L_FREE
 ```python
-# Ejemplo de implementación de la suma de fuerzas
-net_force_x = 0.6  # Fuerza Atractiva (constante hacia adelante)
-net_force_y = 0.0
 
-for i in range(len(laser_data)):
-    # ... filtrado de datos ...
-    
-    # Fuerza Repulsiva (inversa a la distancia)
-    magnitude = (1.0 / dist) * 0.2
-    
-    # Proyección del vector
-    force_x = -math.cos(angle) * magnitude
-    force_y = -math.sin(angle) * magnitude
-    
-    # Suma vectorial
-    net_force_x += force_x
-    net_force_y += force_y
-```
+### Conversión Sigmoidal para Visualización
+Los valores matemáticos continuos de Log-Odds se transforman en una imagen en escala de grises comprensible por la interfaz (WebGUI) aplicando la función sigmoide inversa para recuperar la probabilidad real de ocupación.
 
-## Desmostracion: Imagenes y videos.
+Las celdas desconocidas se mantienen en gris medio (probabilidad 0.5), los pasillos descubiertos se consolidan en blanco brillante y los obstáculos se asientan firmemente en negro puro.
 
-En la primera version en la que no estaba totalmente depurada la exploracion y la generación del mapa obtenia un mapa de este estilo:
-Se puede observar que detecta las paredes, de manera muy gruesa y ademas no pinta la detecccion de las estanterias. 
+## 3. Exploración Autónoma Guiada por Memoria
 
+Para resolver las limitaciones de los algoritmos de Campos de Fuerza Virtuales (VFF), que suelen quedar atrapados en pasillos estrechos o simétricos, se ha diseñado un autómata choca-gira asistido por una rejilla paralela de memoria espacial llamada visited.
+### El Rastro de Visitas
 
-<img width="1116" height="365" alt="Screenshot from 2025-12-11 18-28-10" src="https://github.com/user-attachments/assets/919a8d7d-a013-4d6d-9f64-596169d60bf6" />
+A medida que el robot navega, la función mark_visited incrementa los valores de la rejilla en un radio circular (VISIT_MARK_RADIUS = 18), equivalente al tamaño físico del robot en píxeles. Esto genera un "mapa de calor" de las zonas ya transitadas.
+### Toma de Decisiones Basada en Heurística
+Cuando el sensor frontal detecta una colisión inminente (front < SAFE_DIST), el robot detiene su velocidad lineal y evalúa sus opciones laterales (izquierda a 90° y derecha a 270°) a una distancia de proyección de EXPLORE_CHECK_DIST = 1.5 metros:
+1. Giro Hacia lo Desconocido: Utilizando la función visited_score, el robot compara el historial de tránsito de ambos flancos. Si ambos lados son transitables (left_ok y right_ok), elegirá siempre girar hacia el lado que tenga menor puntuación de visitas, forzando al vehículo a descubrir áreas nuevas.
+2. Inercia de Escape (TURN_MIN_STEPS = 12): Para evitar que el robot oscile o realice micro-giros que lo devuelvan inmediatamente al obstáculo del que intenta escapar, se le obliga a mantener el giro durante un mínimo de 12 ciclos de reloj (~1.2 segundos).
+3. Mitigación de Óptimos Locales: Para romper patrones geométricos simétricos donde el robot podría quedar atrapado en un bucle cerrado, se introduce una probabilidad estocástica controlada (RANDOM_TURN_PROB = 0.3). Esto permite un 30% de probabilidad de tomar una decisión completamente aleatoria en caso de empates.
 
+### Desvío Proactivo en Espacios Abiertos
+Una de las mayores innovaciones de la lógica radica en su comportamiento en zonas despejadas. Cada 15 ciclos (OPEN_CHECK_PERIOD), el robot inspecciona de manera proactiva la zona de enfrente a una distancia de 1.0 metro. Si detecta que el camino delantero ya ha sido transitado repetidamente (ahead_visits >= OPEN_VISITED_TH), asume que está recorriendo una zona redundante e inicia un giro voluntario corto (OPEN_TURN_STEPS = 6) hacia el flanco menos explorado. Esto evita que el robot se limite a rodear el perímetro del almacén y le obliga a adentrarse en los pasillos internos de las estanterías.
 
-Despues de solucionar todo, podemos observar un mapa en el cual podemos identificar tanto las 6 estanterias como las paredes del almacen.
-
-<img width="1116" height="365" alt="Screenshot from 2025-12-11 18-40-20" src="https://github.com/user-attachments/assets/73dd719c-d610-4496-9339-e842295aebf7" />
-
-### Video 
-
-https://youtu.be/7ZUjlazSfNY
+## 4. Conclusiones y Resultados del Algoritmo
+La integración del mapeado Log-Odds junto con la exploración proactiva basada en memoria espacial dota al robot de un comportamiento altamente eficiente. Al evaluar constantemente la densidad de visitas en su entorno, el vehículo es capaz de descartar de forma autónoma pasillos previamente explorados y maniobrar de manera limpia a través del laberinto industrial. La técnica del desvío en espacios abiertos garantiza una cobertura completa del mapa del almacén en un tiempo significativamente inferior, consolidando un entorno de navegación industrial robusto y escalable.Herramienta Interactiva de Aprendizaje: Modelo de Mapeado y MemoriaPara comprender visualmente cómo interactúan el algoritmo de Log-Odds y la Rejilla de Visitas (Memoria) descritos en el código de la práctica, puedes utilizar el siguiente simulador interactivo. Ajusta los parámetros del sensor, modifica la inercia de giro y observa en tiempo real cómo cambia la toma de decisiones del robot y cómo se va consolidando el mapa de ocupación.
+5. Video
+[Screencast from 2026-07-02 21-07-21.webm](https://github.com/user-attachments/assets/5ed9b634-85a5-4c9b-82d0-7559e3f1daf6)
