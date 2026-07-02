@@ -98,4 +98,5 @@ T_pose_actual = T_ultima_pose_estimada · T_incremento
 
 Con esta combinación de exploración choca-gira y localización por PnP con `IPPE_SQUARE`, el robot recorre distintas estancias de la vivienda sin quedarse atascado. Cada vez que una baliza entra en el campo de visión de la cámara, la pose estimada (robot rojo en el mapa) converge hacia la posición real (robot verde). Entre balizas, la pose se mantiene mediante el incremento de odometría, por lo que puede acumular cierta deriva en los tramos más largos sin detecciones — deriva que se corrige en cuanto vuelve a detectarse una baliza.
 
-**Vídeo de la solución en funcionamiento:** *(pendiente de añadir enlace)*
+**Vídeo de la solución en funcionamiento: 
+[practica6_video1.webm](https://github.com/user-attachments/assets/8469a49d-6d06-46c0-82c2-1f2c7f7e9295)
